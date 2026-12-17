@@ -12,6 +12,8 @@ namespace WidgetDock.Widgets.Groups;
 /// <summary>Processor load as a ring.</summary>
 public sealed class CpuRingWidget : Widget
 {
+    protected override TickRate Rate => TickRate.Fast;
+
     private Ring _ring = null!;
 
     protected override UIElement Build() =>
@@ -30,6 +32,8 @@ public sealed class CpuRingWidget : Widget
 /// <summary>Memory in use as a ring.</summary>
 public sealed class RamRingWidget : Widget
 {
+    protected override TickRate Rate => TickRate.Fast;
+
     private Ring _ring = null!;
 
     protected override UIElement Build() =>
@@ -48,6 +52,8 @@ public sealed class RamRingWidget : Widget
 /// <summary>CPU and memory load as two labelled bars.</summary>
 public sealed class CpuRamWidget : Widget
 {
+    protected override TickRate Rate => TickRate.Fast;
+
     private LevelBar _cpuBar = null!, _ramBar = null!;
     private TextBlock _cpuText = null!, _ramText = null!;
 

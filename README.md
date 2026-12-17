@@ -63,10 +63,15 @@ switched off does it fall back to a city-level lookup from your public IP, and
 `"AllowIpLocation": false` turns that fallback off. Click the widget to
 re-detect, type coordinates by hand, or switch to Fahrenheit.
 
-**AI usage** reads a local `ai-usage.json` that you keep up to date. It does not
-scrape anyone's web session: the consumer plans have no public usage API, and
-reading undocumented endpoints with your logged-in cookies is both fragile and a
-licence question. If you want that, write it as your own adapter.
+**AI usage** shows the percentage used in the primary Codex rate-limit window
+and the five-hour Claude Code window. Click the widget to sign in with the
+Codex CLI and enable account polling. For Claude, choose **Connect Claude
+Code…** and configure the copied command in your signed-in CLI's status line.
+Claude supplies the measurement during active sessions. Samples expire after
+15 minutes or at the reset time, whichever comes first.
+
+**Dock width** is in the right-click menu. Full width is the default. Shorter
+presets center the bar with rounded ends while retaining the reserved screen edge.
 
 ## Running it
 

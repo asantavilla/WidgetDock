@@ -25,6 +25,7 @@ public sealed class DockSettings
     public DockTheme Theme { get; set; } = DockTheme.Glass;
 
     /// <summary>Dock height in DIPs.</summary>
+    public int WidthPercent { get; set; } = 100;
     public double Height { get; set; } = 54;
 
     /// <summary>Corner radius of each widget card.</summary>
@@ -45,6 +46,7 @@ public sealed class DockSettings
     /// <summary>Which monitor to dock to, as an index into the screen list.</summary>
     public int MonitorIndex { get; set; }
 
+    public bool ConnectCodex { get; set; }
     public bool ShowSeconds { get; set; } = true;
     public bool TwentyFourHourClock { get; set; } = true;
 

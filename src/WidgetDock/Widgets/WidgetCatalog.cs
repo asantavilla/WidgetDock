@@ -133,7 +133,7 @@ public static class WidgetCatalog
 
         // ---------------------------------------------------------------- AI
         new("ai-usage", "AI usage", Ai,
-            "Plan usage for your AI tools, read from a local file you keep.",
+            "Usage limits from your signed-in Codex and Claude Code accounts.",
             () => new AiUsageWidget()),
 
         // --------------------------------------------------- Online & Mail

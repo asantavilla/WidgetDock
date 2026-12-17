@@ -34,8 +34,18 @@ public sealed class SystemStats
 
     public void Sample()
     {
+        SampleCpuAndMemory();
+        SampleOther();
+    }
+
+    public void SampleCpuAndMemory()
+    {
         SampleCpu();
         SampleMemory();
+    }
+
+    public void SampleOther()
+    {
         SampleNetwork();
         SampleBattery();
     }

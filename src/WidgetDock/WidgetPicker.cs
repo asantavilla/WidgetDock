@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -56,6 +56,13 @@ public sealed class WidgetPicker : Window
         _context = context;
         _onChanged = onChanged;
 
+        SourceInitialized += (_, _) =>
+        {
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            int dark = 1, caption = 0x0B0909;
+            Interop.NativeMethods.DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
+            Interop.NativeMethods.DwmSetWindowAttribute(hwnd, 35, ref caption, sizeof(int));
+        };
         Title = "WidgetDock - Widgets";
         Width = 1180;
         Height = 760;

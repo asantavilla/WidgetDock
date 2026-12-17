@@ -128,9 +128,18 @@ public sealed class DockWindow : Window
     /// The bar surface. In Glass it is all but invisible, but never fully
     /// transparent, or the mouse would fall through it to the desktop.
     /// </summary>
-    private void PaintBar() => _bar.Background = ThemeManager.IsOpaque
+    private void PaintBar()
+    {
+        bool compact = _settings.WidthPercent < 100;
+        Background = compact ? Brushes.Transparent : new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
+        _bar.CornerRadius = new CornerRadius(compact ? _settings.Height / 2 : 0);
+        _bar.Padding = new Thickness(compact ? 18 : 8, 4, compact ? 18 : 8, 4);
+        _bar.Background = compact && _settings.Theme == DockTheme.Glass
+            ? new SolidColorBrush(Color.FromRgb(28,31,36))
+            : ThemeManager.IsOpaque
         ? ThemeManager.Brush(ThemeManager.CardBackground)
         : ThemeManager.Brush(ThemeManager.BarBackground);
+    }
 
     private void Fill(StackPanel zone, DockZone which, WidgetContext context)
     {
@@ -218,8 +227,8 @@ public sealed class DockWindow : Window
         _taskbar.Apply(_settings.TaskbarMode);
         if (_settings.HideOnFullscreen) _fullscreen.Start();
 
-        _ticker.Fast += (_, _) => { };
-        _ticker.Normal += (_, _) => _stats.Sample();
+        _ticker.Fast += (_, _) => _stats.SampleCpuAndMemory();
+        _ticker.Normal += (_, _) => _stats.SampleOther();
         _ticker.Fast += (_, _) => _ = _media.RefreshAsync();
 
         _stats.Sample();
@@ -234,7 +243,7 @@ public sealed class DockWindow : Window
         ThemeManager.Apply(_settings.Theme);
 
         Backdrop.Apply(_hwnd,
-            blur: _settings.Theme == DockTheme.Glass,
+            blur: _settings.Theme == DockTheme.Glass && _settings.WidthPercent >= 100,
             tintAlpha: 0x40,
             tintRgb: 0x0B0F14);
 
@@ -256,8 +265,9 @@ public sealed class DockWindow : Window
 
         var granted = _appBar.Reserve(_settings.Edge, monitor, thickness);
 
+        int width = granted.Width * Math.Clamp(_settings.WidthPercent, 50, 100) / 100;
         SetWindowPos(_hwnd, HWND_TOPMOST,
-            granted.Left, granted.Top, granted.Width, granted.Height,
+            granted.Left + (granted.Width - width) / 2, granted.Top, width, granted.Height,
             SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 
@@ -350,6 +360,21 @@ public sealed class DockWindow : Window
         edge.Items.Add(Item("Top", () => SetEdge(DockEdge.Top)));
         edge.Items.Add(Item("Bottom", () => SetEdge(DockEdge.Bottom)));
         menu.Items.Add(edge);
+        var widthMenu = new MenuItem { Header = "Dock width" };
+        foreach (int percent in new[] { 100, 95, 90, 85, 80 })
+        {
+            var option = Item(percent == 100 ? "Full width" : $"{percent}%", () =>
+            {
+                _settings.WidthPercent = percent;
+                _settings.Save();
+                ApplyTheme();
+                Reposition();
+            });
+            option.IsCheckable = true;
+            widthMenu.SubmenuOpened += (_, _) => option.IsChecked = _settings.WidthPercent == percent;
+            widthMenu.Items.Add(option);
+        }
+        menu.Items.Add(widthMenu);
 
         var theme = new MenuItem { Header = "Theme" };
         foreach (DockTheme value in Enum.GetValues<DockTheme>())
@@ -435,6 +460,7 @@ public sealed class DockWindow : Window
         _settings.Theme = reloaded.Theme;
         _settings.Edge = reloaded.Edge;
         _settings.Height = reloaded.Height;
+        _settings.WidthPercent = reloaded.WidthPercent;
         _settings.WorldClocks = reloaded.WorldClocks;
         _settings.Latitude = reloaded.Latitude;
         _settings.Longitude = reloaded.Longitude;

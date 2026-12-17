@@ -13,6 +13,7 @@ public static class Program
     [STAThread]
     public static int Main()
     {
+        if (Environment.GetCommandLineArgs().Skip(1).SequenceEqual(new[] { "--claude-statusline" })) return Services.AccountUsage.ReceiveClaude();
         // If a previous run was killed while the taskbar was hidden, give it back
         // before doing anything else.
 

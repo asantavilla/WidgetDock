@@ -81,13 +81,13 @@ public sealed class WeatherService
 
     private static string Glyph(int code) => code switch
     {
-        0 or 1 => "",           // sun
-        2 => "",                // sun behind cloud
-        3 or 45 or 48 => "",    // cloud
-        >= 51 and <= 67 => "",  // rain
-        >= 71 and <= 77 or 85 or 86 => "", // snow
-        >= 80 and <= 82 => "",
-        >= 95 => "",            // thunderstorm
-        _ => ""
+        0 or 1 => "☀",
+        2 => "⛅",
+        3 => "☁",
+        45 or 48 => "🌫",
+        >= 51 and <= 67 or >= 80 and <= 82 => "🌧",
+        >= 71 and <= 77 or 85 or 86 => "❄",
+        >= 95 => "⛈",
+        _ => "?"
     };
 }

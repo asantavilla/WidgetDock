@@ -20,6 +20,11 @@ public static class Backdrop
 
         if (!blur)
         {
+            if (Environment.OSVersion.Version >= Win11_22H2)
+            {
+                int none = 1;
+                DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref none, sizeof(int));
+            }
             ApplyAccent(hwnd, ACCENT_DISABLED, 0);
             return;
         }

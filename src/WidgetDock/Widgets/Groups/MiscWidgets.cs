@@ -31,6 +31,7 @@ public sealed class WeatherWidget : Widget
     protected override UIElement Build()
     {
         _glyph = Glyph("", 16, ThemeManager.Accent);
+        _glyph.FontFamily = new FontFamily("Segoe UI Emoji");
         _temperature = Label("--", UI.BigSize, ThemeManager.Foreground, FontWeights.SemiBold);
         _range = Label("", 9, ThemeManager.ForegroundFaint);
 
@@ -219,139 +220,67 @@ public sealed class WeatherWidget : Widget
     }
 }
 
-public sealed class AiProviderUsage
-{
-    public string Name { get; set; } = "";
-    public double Used { get; set; }
-    public double Limit { get; set; } = 100;
-    public string Window { get; set; } = "";
-}
-
-/// <summary>
-/// Plan usage for AI tools, read from a local file you keep up to date.
-///
-/// Deliberately not scraped: the consumer plans have no public usage API, and
-/// reading undocumented endpoints with a logged-in session is both fragile and
-/// a licence question. Point this at your own exported numbers instead.
-/// </summary>
 public sealed class AiUsageWidget : Widget
 {
-    private readonly List<(TextBlock name, LevelBar bar, TextBlock value)> _rows = new();
-    private TextBlock _empty = null!;
-    private Grid _grid = null!;
-
-    protected override TickRate Rate => TickRate.Slow;
-
+    private TextBlock _codex = null!, _claude = null!;
+    private bool _busy;
+    private DateTime _next;
     protected override UIElement Build()
     {
-        _grid = new Grid();
-        _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
-        _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
-        _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        for (int i = 0; i < 2; i++)
-        {
-            _grid.RowDefinitions.Add(new RowDefinition());
-
-            var name = Label("", UI.CaptionSize, ThemeManager.ForegroundMuted);
-            name.MinWidth = 44;
-
-            var bar = new LevelBar(46, 4,
-                ThemeManager.Brush(ThemeManager.Accent),
-                ThemeManager.Brush(ThemeManager.AccentMuted));
-
-            var value = Label("", UI.CaptionSize, ThemeManager.Foreground, FontWeights.SemiBold);
-            value.MinWidth = 30;
-            value.TextAlignment = TextAlignment.Right;
-
-            Grid.SetRow(name, i); Grid.SetColumn(name, 0);
-            Grid.SetRow(bar, i); Grid.SetColumn(bar, 2);
-            Grid.SetRow(value, i); Grid.SetColumn(value, 4);
-            _grid.Children.Add(name);
-            _grid.Children.Add(bar);
-            _grid.Children.Add(value);
-            _rows.Add((name, bar, value));
-        }
-
-        _empty = Label("Set up AI usage", UI.CaptionSize, ThemeManager.ForegroundFaint);
-
-        var host = new Grid();
-        host.Children.Add(_grid);
-        host.Children.Add(_empty);
-        host.Cursor = Cursors.Hand;
+        _codex = Label("Codex · Connect", 11, ThemeManager.Foreground);
+        _claude = Label("Claude · Connect", 11, ThemeManager.Foreground);
+        var host = Column(_codex, _claude);
         host.Background = Brushes.Transparent;
-        host.MouseLeftButtonUp += (_, _) => OpenUsageFile();
-
-        ToolTip = "Click to edit ai-usage.json";
+        host.Cursor = Cursors.Hand;
+        host.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            var menu = new ContextMenu { PlacementTarget = host };
+            var connect = new MenuItem { Header = "Use signed-in Codex account", IsCheckable = true,
+                IsChecked = Context.Settings.ConnectCodex };
+            connect.Click += (_, _) => { Context.Settings.ConnectCodex = connect.IsChecked; Context.Settings.Save(); _next = default; Refresh(); };
+            menu.Items.Add(connect);
+            var login = new MenuItem { Header = "Sign in with ChatGPT (Codex CLI)" };
+            login.Click += (_, _) =>
+            {
+                var exe = AccountUsage.FindCli("codex");
+                if (exe is null) { MessageBox.Show("Install the Codex CLI and restart WidgetDock."); return; }
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, "login") { UseShellExecute = true }); }
+                catch (Exception ex) { MessageBox.Show(ex.Message); }
+            };
+            menu.Items.Add(login);
+            var claude = new MenuItem { Header = "Connect Claude Code…" };
+            claude.Click += (_, _) =>
+            {
+                string command = "\"" + Path.Combine(AppContext.BaseDirectory, "WidgetDock.exe").Replace('\\','/') + "\" --claude-statusline";
+                Clipboard.SetText(command);
+                MessageBox.Show("Status-line command copied. In your signed-in Claude Code session, use /statusline to run the copied command with status-line JSON on stdin. If you already use a status line, forward the same input to both commands. Usage appears when Claude supplies a five-hour limit.", "Connect Claude Code");
+            };
+            menu.Items.Add(claude);
+            menu.IsOpen = true;
+        };
+        ToolTip = "Percentage used in the Codex primary window and Claude five-hour window. Click for account options.";
         return host;
     }
 
-    private static void OpenUsageFile()
+    protected override async void Refresh()
     {
+        var c = AccountUsage.Claude();
+        _claude.Text = c.HasValue ? $"Claude 5h · {c:0}%" : "Claude · No recent usage";
+        if (!Context.Settings.ConnectCodex) { _codex.Text = "Codex · Connect"; return; }
+        if (_busy || DateTime.UtcNow < _next) return;
+        _busy = true;
+        _codex.Text = "Codex · Checking…";
         try
         {
-            if (!File.Exists(AppPaths.AiUsageFile))
-            {
-                var sample = new List<AiProviderUsage>
-                {
-                    new() { Name = "Claude", Used = 41, Limit = 100, Window = "Session" },
-                    new() { Name = "ChatGPT", Used = 28, Limit = 100, Window = "Weekly" }
-                };
-                File.WriteAllText(AppPaths.AiUsageFile,
-                    JsonSerializer.Serialize(sample, new JsonSerializerOptions { WriteIndented = true }));
-            }
-
-            Launcher.Open(AppPaths.AiUsageFile);
+            var usage = await AccountUsage.CodexAsync();
+            _codex.Text = !Context.Settings.ConnectCodex ? "Codex · Connect" :
+                usage.HasValue ? $"Codex · {usage:0}%" : "Codex · Unavailable";
         }
-        catch (IOException ex) { AppPaths.Log($"AI usage file failed: {ex.Message}"); }
-    }
-
-    protected override void Refresh()
-    {
-        List<AiProviderUsage> providers = new();
-        try
-        {
-            if (File.Exists(AppPaths.AiUsageFile))
-                providers = JsonSerializer.Deserialize<List<AiProviderUsage>>(
-                    File.ReadAllText(AppPaths.AiUsageFile)) ?? new();
-        }
-        catch (Exception ex) when (ex is IOException or JsonException)
-        {
-            AppPaths.Log($"AI usage read failed: {ex.Message}");
-        }
-
-        bool any = providers.Count > 0;
-        _grid.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
-        _empty.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
-
-        for (int i = 0; i < _rows.Count; i++)
-        {
-            if (i >= providers.Count)
-            {
-                _rows[i].name.Text = _rows[i].value.Text = "";
-                _rows[i].bar.Visibility = Visibility.Hidden;
-                continue;
-            }
-
-            var p = providers[i];
-            double fraction = p.Limit > 0 ? Math.Clamp(p.Used / p.Limit, 0, 1) : 0;
-
-            _rows[i].name.Text = string.IsNullOrWhiteSpace(p.Window) ? p.Name : p.Window;
-            _rows[i].bar.Visibility = Visibility.Visible;
-            _rows[i].bar.Value = fraction;
-            _rows[i].bar.FillBrush = ThemeManager.Brush(fraction switch
-            {
-                >= 0.9 => ThemeManager.Danger,
-                >= 0.7 => ThemeManager.Warning,
-                _ => ThemeManager.Accent
-            });
-            _rows[i].value.Text = $"{fraction * 100:0}%";
-        }
+        catch (Exception) { _codex.Text = "Codex · Unavailable"; }
+        finally { _busy = false; _next = DateTime.UtcNow.AddMinutes(2); }
     }
 }
-
 /// <summary>Whether the machine is online, and how fast the link replies.</summary>
 public sealed class NetStatusWidget : Widget
 {
