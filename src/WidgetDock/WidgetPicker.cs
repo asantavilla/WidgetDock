@@ -1,227 +1,505 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using WidgetDock.Settings;
-using WidgetDock.Theme;
 using WidgetDock.Widgets;
 
 namespace WidgetDock;
 
 /// <summary>
-/// The Widgets… window: every widget on the left, the three dock zones on the
-/// right. Add, remove and reorder, and the dock rebuilds as you go.
+/// The Widgetsâ€¦ window. Every widget is shown as a live card â€” the preview is
+/// the real widget, running â€” grouped the way the dock groups them. Click a
+/// card to drop it into whichever zone is selected at the top.
 /// </summary>
 public sealed class WidgetPicker : Window
 {
-    private readonly DockSettings _settings;
-    private readonly Action _onChanged;
-    private readonly Dictionary<DockZone, ListBox> _zoneLists = new();
+    // This window keeps its own dark palette rather than following the dock
+    // theme, so the previews always sit on the same background.
+    private static readonly Brush Page = Frozen(0x09, 0x09, 0x0B);
+    private static readonly Brush Card = Frozen(0x0F, 0x0F, 0x11);
+    private static readonly Brush CardHover = Frozen(0x17, 0x17, 0x1B);
+    private static readonly Brush Well = Frozen(0x18, 0x18, 0x1B);
+    private static readonly Brush Line = Frozen(0x23, 0x23, 0x28);
+    private static readonly Brush Ink = Frozen(0xFA, 0xFA, 0xFA);
+    private static readonly Brush Muted = Frozen(0x8A, 0x8A, 0x91);
+    private static readonly Brush Accent = Frozen(0x38, 0xBD, 0xF8);
 
-    public WidgetPicker(DockSettings settings, Action onChanged)
+    private static readonly FontFamily Face = new("Segoe UI Variable Display, Segoe UI");
+    private static readonly FontFamily Icons = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+
+    /// <summary>The one-line description under each group heading.</summary>
+    private static readonly Dictionary<string, string> Blurbs = new()
+    {
+        [WidgetCatalog.Clocks] = "The time, the date, and anywhere else you need to know the hour.",
+        [WidgetCatalog.Productivity] = "Screen time, focus timers, a stopwatch, tasks and notes.",
+        [WidgetCatalog.System] = "What your PC is doing right now, and the switches you reach for most.",
+        [WidgetCatalog.AppsAndFiles] = "Launch, search and open - the job the taskbar used to do.",
+        [WidgetCatalog.MediaAndAudio] = "Whatever is playing, in any app that reports to Windows.",
+        [WidgetCatalog.Ai] = "How much of your plan you have used, read from a file you keep.",
+        [WidgetCatalog.Weather] = "Conditions where you are, found automatically.",
+        [WidgetCatalog.OnlineAndMail] = "Whether you are online, and how fast the link replies."
+    };
+
+    private readonly DockSettings _settings;
+    private readonly WidgetContext _context;
+    private readonly Action _onChanged;
+    private readonly Dictionary<DockZone, StackPanel> _zonePanels = new();
+    private readonly List<ToggleButton> _zoneTabs = new();
+
+    private DockZone _target = DockZone.Right;
+
+    public WidgetPicker(DockSettings settings, WidgetContext context, Action onChanged)
     {
         _settings = settings;
+        _context = context;
         _onChanged = onChanged;
 
         Title = "WidgetDock - Widgets";
-        Width = 880;
-        Height = 560;
+        Width = 1180;
+        Height = 760;
+        MinWidth = 880;
+        MinHeight = 560;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Background = new SolidColorBrush(Color.FromRgb(0x13, 0x15, 0x19));
-        Foreground = ThemeManager.Brush(ThemeManager.Foreground);
+        Background = Page;
+        Foreground = Ink;
+        FontFamily = Face;
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
 
-        var layout = new Grid { Margin = new Thickness(18) };
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.35, GridUnitType.Star) });
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(330) });
 
-        var catalogue = BuildCatalogue();
-        var zones = BuildZones();
+        var header = BuildHeader();
+        Grid.SetRow(header, 0);
+        Grid.SetColumnSpan(header, 2);
+        root.Children.Add(header);
 
-        Grid.SetColumn(catalogue, 0);
-        Grid.SetColumn(zones, 2);
-        layout.Children.Add(catalogue);
-        layout.Children.Add(zones);
+        var gallery = BuildGallery();
+        Grid.SetRow(gallery, 1);
+        Grid.SetColumn(gallery, 0);
+        root.Children.Add(gallery);
 
-        Content = layout;
+        var rail = BuildRail();
+        Grid.SetRow(rail, 1);
+        Grid.SetColumn(rail, 1);
+        root.Children.Add(rail);
+
+        Content = root;
     }
 
-    // ----------------------------------------------------------- catalogue
+    // -------------------------------------------------------------- header
 
-    private UIElement BuildCatalogue()
+    private UIElement BuildHeader()
     {
-        var panel = new StackPanel();
+        var title = new TextBlock
+        {
+            Text = "Widgets",
+            FontSize = 26,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Ink
+        };
+
+        var subtitle = new TextBlock
+        {
+            Text = "Pick a card to drop it on the dock. Previews are live.",
+            FontSize = 12.5,
+            Foreground = Muted,
+            Margin = new Thickness(0, 3, 0, 0)
+        };
+
+        var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        left.Children.Add(title);
+        left.Children.Add(subtitle);
+
+        var segmented = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        segmented.Children.Add(new TextBlock
+        {
+            Text = "ADD TO",
+            FontSize = 10,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Muted,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0)
+        });
+
+        var group = new Border
+        {
+            CornerRadius = new CornerRadius(9),
+            Background = Card,
+            BorderBrush = Line,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(3)
+        };
+
+        var tabs = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (DockZone zone in Enum.GetValues<DockZone>())
+            tabs.Children.Add(ZoneTab(zone));
+        group.Child = tabs;
+        segmented.Children.Add(group);
+
+        var bar = new Grid { Margin = new Thickness(26, 22, 26, 18) };
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(left, 0);
+        Grid.SetColumn(segmented, 1);
+        bar.Children.Add(left);
+        bar.Children.Add(segmented);
+
+        return bar;
+    }
+
+    private ToggleButton ZoneTab(DockZone zone)
+    {
+        var label = new TextBlock
+        {
+            Text = ZoneName(zone),
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(16, 5, 16, 6)
+        };
+
+        var skin = new Border { CornerRadius = new CornerRadius(7), Child = label };
+
+        var tab = new ToggleButton
+        {
+            Content = skin,
+            IsChecked = zone == _target,
+            Cursor = Cursors.Hand,
+            Template = BareButtonTemplate(),
+            Tag = zone
+        };
+
+        tab.Checked += (_, _) =>
+        {
+            _target = zone;
+            foreach (var other in _zoneTabs)
+                if (!ReferenceEquals(other, tab)) other.IsChecked = false;
+            PaintTabs();
+        };
+
+        // Clicking the selected tab again must not leave nothing selected.
+        tab.Unchecked += (_, _) => { if (_target == zone) tab.IsChecked = true; };
+
+        _zoneTabs.Add(tab);
+        return tab;
+    }
+
+    private void PaintTabs()
+    {
+        foreach (var tab in _zoneTabs)
+        {
+            bool on = tab.IsChecked == true;
+            var skin = (Border)tab.Content;
+            skin.Background = on ? Accent : Brushes.Transparent;
+            ((TextBlock)skin.Child).Foreground = on ? Brushes.Black : Muted;
+        }
+    }
+
+    // ------------------------------------------------------------- gallery
+
+    private UIElement BuildGallery()
+    {
+        var stack = new StackPanel { Margin = new Thickness(26, 0, 12, 26) };
 
         foreach (var group in WidgetCatalog.ByGroup())
         {
-            panel.Children.Add(new TextBlock
+            stack.Children.Add(new TextBlock
             {
-                Text = group.Key.ToUpperInvariant(),
-                FontSize = 10.5,
+                Text = group.Key,
+                FontSize = 19,
                 FontWeight = FontWeights.SemiBold,
-                Opacity = 0.5,
-                Margin = new Thickness(0, 14, 0, 6),
-                Foreground = Foreground
+                Foreground = Ink,
+                Margin = new Thickness(0, 18, 0, 2)
             });
 
-            foreach (var descriptor in group)
-                panel.Children.Add(CatalogueRow(descriptor));
+            stack.Children.Add(new TextBlock
+            {
+                Text = Blurbs.TryGetValue(group.Key, out string? blurb) ? blurb : "",
+                FontSize = 12,
+                Foreground = Muted,
+                Margin = new Thickness(0, 0, 0, 12)
+            });
+
+            var grid = new UniformGrid { Columns = 3 };
+            foreach (var descriptor in group) grid.Children.Add(GalleryCard(descriptor));
+            stack.Children.Add(grid);
         }
 
-        return new ScrollViewer
+        var scroller = new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = panel
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = stack
         };
+
+        PaintTabs();
+        return scroller;
     }
 
-    private UIElement CatalogueRow(WidgetDescriptor descriptor)
+    private UIElement GalleryCard(WidgetDescriptor descriptor)
     {
+        var well = new Border
+        {
+            Background = Well,
+            CornerRadius = new CornerRadius(10),
+            Height = 104,
+            ClipToBounds = true,
+            Child = BuildPreview(descriptor)
+        };
+
         var name = new TextBlock
         {
             Text = descriptor.Name,
             FontSize = 13,
             FontWeight = FontWeights.SemiBold,
-            Foreground = Foreground
+            Foreground = Ink,
+            Margin = new Thickness(0, 12, 0, 0)
         };
 
         var description = new TextBlock
         {
             Text = descriptor.Description,
-            FontSize = 11,
-            Opacity = 0.6,
+            FontSize = 11.5,
+            Foreground = Muted,
             TextWrapping = TextWrapping.Wrap,
-            Foreground = Foreground,
-            Margin = new Thickness(0, 1, 0, 0)
+            LineHeight = 16,
+            MinHeight = 32,
+            Margin = new Thickness(0, 3, 0, 0)
         };
 
-        var text = new StackPanel();
-        text.Children.Add(name);
-        text.Children.Add(description);
+        var body = new StackPanel();
+        body.Children.Add(well);
+        body.Children.Add(name);
+        body.Children.Add(description);
+
+        var card = new Border
+        {
+            Background = Card,
+            BorderBrush = Brushes.Transparent,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14),
+            Margin = new Thickness(0, 0, 14, 14),
+            Cursor = Cursors.Hand,
+            Child = body,
+            ToolTip = $"Add {descriptor.Name} to the {ZoneName(_target).ToLowerInvariant()} zone"
+        };
+
+        card.MouseEnter += (_, _) =>
+        {
+            card.Background = CardHover;
+            card.BorderBrush = Line;
+            card.ToolTip = $"Add {descriptor.Name} to the {ZoneName(_target).ToLowerInvariant()} zone";
+        };
+        card.MouseLeave += (_, _) =>
+        {
+            card.Background = Card;
+            card.BorderBrush = Brushes.Transparent;
+        };
+        card.MouseLeftButtonUp += (_, _) =>
+        {
+            Add(descriptor.Id, _target);
+            Flash(card);
+        };
+
+        return card;
+    }
+
+    /// <summary>
+    /// The preview is the real widget, wired to the same services as the dock,
+    /// so it ticks along with everything else while this window is open.
+    /// </summary>
+    private UIElement BuildPreview(WidgetDescriptor descriptor)
+    {
+        UIElement content;
+        try
+        {
+            var widget = descriptor.Create();
+            widget.Initialise(_context);
+            content = widget;
+        }
+        catch (Exception ex)
+        {
+            AppPaths.Log($"Preview for '{descriptor.Id}' failed: {ex.Message}");
+            content = new TextBlock
+            {
+                Text = "Preview unavailable",
+                FontSize = 11,
+                Foreground = Muted
+            };
+        }
+
+        // Sit the widget on the same rounded card the dock gives it.
+        var chip = new Border
+        {
+            Background = Frozen(0x23, 0x23, 0x28),
+            CornerRadius = new CornerRadius(11),
+            Padding = new Thickness(10, 5, 10, 5),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = content
+        };
+
+        return chip;
+    }
+
+    /// <summary>A brief accent outline, so a click is visibly acknowledged.</summary>
+    private static void Flash(Border card)
+    {
+        card.BorderBrush = Accent;
+
+        var timer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(320)
+        };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            card.BorderBrush = card.IsMouseOver ? Line : Brushes.Transparent;
+        };
+        timer.Start();
+    }
+
+    // ---------------------------------------------------------------- rail
+
+    private UIElement BuildRail()
+    {
+        var stack = new StackPanel { Margin = new Thickness(12, 0, 26, 26) };
+
+        stack.Children.Add(new TextBlock
+        {
+            Text = "ON THE DOCK",
+            FontSize = 10,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Muted,
+            Margin = new Thickness(0, 22, 0, 10)
+        });
+
+        foreach (DockZone zone in Enum.GetValues<DockZone>())
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = ZoneName(zone),
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Ink,
+                Margin = new Thickness(0, 10, 0, 6)
+            });
+
+            var panel = new StackPanel();
+            _zonePanels[zone] = panel;
+            stack.Children.Add(panel);
+            RefreshZone(zone);
+        }
+
+        return new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = stack
+        };
+    }
+
+    private void RefreshZone(DockZone zone)
+    {
+        var panel = _zonePanels[zone];
+        panel.Children.Clear();
+
+        var items = _settings.Zone(zone);
+
+        if (items.Count == 0)
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = "Empty",
+                FontSize = 11.5,
+                Foreground = Muted,
+                Margin = new Thickness(2, 2, 0, 4)
+            });
+            return;
+        }
+
+        for (int i = 0; i < items.Count; i++)
+            panel.Children.Add(ZoneRow(zone, i, items[i]));
+    }
+
+    private UIElement ZoneRow(DockZone zone, int index, string id)
+    {
+        var label = new TextBlock
+        {
+            Text = WidgetCatalog.Find(id)?.Name ?? $"{id} (unknown)",
+            FontSize = 12.5,
+            Foreground = Ink,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
 
         var buttons = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             VerticalAlignment = VerticalAlignment.Center
         };
+        buttons.Children.Add(GlyphButton("îœŽ", "Move earlier", () => Move(zone, index, -1)));
+        buttons.Children.Add(GlyphButton("îœ", "Move later", () => Move(zone, index, +1)));
+        buttons.Children.Add(GlyphButton("îœ‘", "Remove", () => Remove(zone, index)));
 
-        foreach (DockZone zone in Enum.GetValues<DockZone>())
-        {
-            var button = new Button
-            {
-                Content = zone.ToString(),
-                Width = 62,
-                Margin = new Thickness(4, 0, 0, 0),
-                Padding = new Thickness(0, 3, 0, 3),
-                ToolTip = $"Add {descriptor.Name} to the {zone.ToString().ToLowerInvariant()} of the dock"
-            };
-            var captured = zone;
-            button.Click += (_, _) => Add(descriptor.Id, captured);
-            buttons.Children.Add(button);
-        }
-
-        var row = new Grid { Margin = new Thickness(0, 5, 0, 5) };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(text, 0);
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(label, 0);
         Grid.SetColumn(buttons, 1);
-        row.Children.Add(text);
-        row.Children.Add(buttons);
+        grid.Children.Add(label);
+        grid.Children.Add(buttons);
 
-        return new Border
+        var row = new Border
         {
-            Padding = new Thickness(10, 6, 10, 6),
+            Background = Card,
             CornerRadius = new CornerRadius(8),
-            Background = new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
-            Margin = new Thickness(0, 0, 10, 4),
-            Child = row
-        };
-    }
-
-    // --------------------------------------------------------------- zones
-
-    private UIElement BuildZones()
-    {
-        var panel = new StackPanel();
-
-        panel.Children.Add(new TextBlock
-        {
-            Text = "ON THE DOCK",
-            FontSize = 10.5,
-            FontWeight = FontWeights.SemiBold,
-            Opacity = 0.5,
-            Margin = new Thickness(0, 14, 0, 6),
-            Foreground = Foreground
-        });
-
-        foreach (DockZone zone in Enum.GetValues<DockZone>())
-            panel.Children.Add(ZoneBlock(zone));
-
-        return new ScrollViewer
-        {
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = panel
-        };
-    }
-
-    private UIElement ZoneBlock(DockZone zone)
-    {
-        var list = new ListBox
-        {
-            Height = 118,
-            Background = new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
-            Foreground = Foreground,
-            BorderThickness = new Thickness(0)
-        };
-        _zoneLists[zone] = list;
-
-        var up = SmallButton("Up", () => Move(zone, -1));
-        var down = SmallButton("Down", () => Move(zone, +1));
-        var remove = SmallButton("Remove", () => Remove(zone));
-
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 5, 0, 0) };
-        buttons.Children.Add(up);
-        buttons.Children.Add(down);
-        buttons.Children.Add(remove);
-
-        var block = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
-        block.Children.Add(new TextBlock
-        {
-            Text = zone.ToString(),
-            FontSize = 12.5,
-            FontWeight = FontWeights.SemiBold,
+            Padding = new Thickness(11, 6, 6, 6),
             Margin = new Thickness(0, 0, 0, 5),
-            Foreground = Foreground
-        });
-        block.Children.Add(list);
-        block.Children.Add(buttons);
-
-        RefreshZone(zone);
-        return block;
-    }
-
-    private Button SmallButton(string text, Action action)
-    {
-        var button = new Button
-        {
-            Content = text,
-            Width = 72,
-            Margin = new Thickness(0, 0, 5, 0),
-            Padding = new Thickness(0, 3, 0, 3)
+            Child = grid
         };
-        button.Click += (_, _) => action();
-        return button;
+
+        row.MouseEnter += (_, _) => row.Background = CardHover;
+        row.MouseLeave += (_, _) => row.Background = Card;
+        return row;
     }
 
-    private void RefreshZone(DockZone zone)
+    private static UIElement GlyphButton(string glyph, string tooltip, Action action)
     {
-        var list = _zoneLists[zone];
-        int selected = list.SelectedIndex;
+        var icon = new TextBlock
+        {
+            Text = glyph,
+            FontFamily = Icons,
+            FontSize = 10,
+            Foreground = Muted,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
 
-        list.Items.Clear();
-        foreach (string id in _settings.Zone(zone))
-            list.Items.Add(WidgetCatalog.Find(id)?.Name ?? $"{id}  (unknown)");
+        var button = new Border
+        {
+            Width = 24,
+            Height = 24,
+            CornerRadius = new CornerRadius(6),
+            Background = Brushes.Transparent,
+            Cursor = Cursors.Hand,
+            ToolTip = tooltip,
+            Child = icon
+        };
 
-        if (selected >= 0 && selected < list.Items.Count) list.SelectedIndex = selected;
+        button.MouseEnter += (_, _) => { button.Background = Line; icon.Foreground = Ink; };
+        button.MouseLeave += (_, _) => { button.Background = Brushes.Transparent; icon.Foreground = Muted; };
+        button.MouseLeftButtonUp += (_, e) => { e.Handled = true; action(); };
+        return button;
     }
 
     // ------------------------------------------------------------- actions
@@ -232,9 +510,8 @@ public sealed class WidgetPicker : Window
         Commit(zone);
     }
 
-    private void Remove(DockZone zone)
+    private void Remove(DockZone zone, int index)
     {
-        int index = _zoneLists[zone].SelectedIndex;
         var items = _settings.Zone(zone);
         if (index < 0 || index >= items.Count) return;
 
@@ -242,18 +519,14 @@ public sealed class WidgetPicker : Window
         Commit(zone);
     }
 
-    private void Move(DockZone zone, int delta)
+    private void Move(DockZone zone, int index, int delta)
     {
-        var list = _zoneLists[zone];
         var items = _settings.Zone(zone);
-
-        int index = list.SelectedIndex;
         int target = index + delta;
-        if (index < 0 || target < 0 || target >= items.Count) return;
+        if (index < 0 || index >= items.Count || target < 0 || target >= items.Count) return;
 
         (items[index], items[target]) = (items[target], items[index]);
         Commit(zone);
-        list.SelectedIndex = target;
     }
 
     private void Commit(DockZone zone)
@@ -261,5 +534,23 @@ public sealed class WidgetPicker : Window
         _settings.Save();
         RefreshZone(zone);
         _onChanged();
+    }
+
+    // ------------------------------------------------------------- helpers
+
+    private static string ZoneName(DockZone zone) => zone == DockZone.Center ? "Centre" : zone.ToString();
+
+    private static SolidColorBrush Frozen(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+
+    /// <summary>A button template with no chrome at all, just its content.</summary>
+    private static ControlTemplate BareButtonTemplate()
+    {
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        return new ControlTemplate(typeof(ToggleButton)) { VisualTree = presenter };
     }
 }

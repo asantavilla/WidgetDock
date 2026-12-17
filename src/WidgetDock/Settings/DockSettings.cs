@@ -45,6 +45,19 @@ public sealed class DockSettings
     public string LocationName { get; set; } = "";
     public bool Fahrenheit { get; set; }
 
+    /// <summary>Find the location by itself instead of waiting to be told.</summary>
+    public bool AutoLocation { get; set; } = true;
+
+    /// <summary>
+    /// If Windows location services are off or refused, fall back to looking the
+    /// location up from this machine's public IP address. Set false to keep the
+    /// weather strictly manual.
+    /// </summary>
+    public bool AllowIpLocation { get; set; } = true;
+
+    /// <summary>When the location was last worked out, so it is not redone hourly.</summary>
+    public DateTime? LocationResolvedUtc { get; set; }
+
     /// <summary>IANA or Windows time zone ids shown by the world clock widget.</summary>
     public List<string> WorldClocks { get; set; } = new() { "GMT Standard Time", "Eastern Standard Time", "Tokyo Standard Time" };
 

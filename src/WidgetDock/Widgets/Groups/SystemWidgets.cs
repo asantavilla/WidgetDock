@@ -135,58 +135,98 @@ public sealed class NetworkWidget : Widget
     }
 }
 
-/// <summary>Charge level as a filling gauge, with the charging state.</summary>
+/// <summary>
+/// Charge as a solid tile whose colour follows the level: green normally, amber
+/// below a quarter, red below a tenth, blue on mains power. The number sits on
+/// that colour rather than beside it, so the level reads from across the room.
+/// </summary>
 public sealed class BatteryWidget : Widget
 {
-    private Border _body = null!;
-    private LevelBar _fill = null!;
+    private Border _tile = null!;
     private TextBlock _text = null!, _bolt = null!;
 
     protected override UIElement Build()
     {
-        _fill = new LevelBar(30, 16,
-            ThemeManager.Brush(ThemeManager.Positive),
-            ThemeManager.Brush(ThemeManager.HoverBackground));
+        _bolt = new TextBlock
+        {
+            Text = "",
+            FontFamily = UI.IconFont,
+            FontSize = 10,
+            VerticalAlignment = VerticalAlignment.Center
+        };
 
-        _text = Label("--", UI.BodySize, ThemeManager.Foreground, FontWeights.Bold);
-        _bolt = Glyph("", 9, ThemeManager.Foreground);
+        _text = new TextBlock
+        {
+            Text = "--",
+            FontFamily = UI.Font,
+            FontSize = 15,
+            FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center
+        };
 
-        var overlay = new Grid();
-        overlay.Children.Add(_fill);
-        overlay.Children.Add(Row(2, _bolt, _text));
-        ((StackPanel)overlay.Children[1]).HorizontalAlignment = HorizontalAlignment.Center;
+        var content = Row(3, _bolt, _text);
+        content.HorizontalAlignment = HorizontalAlignment.Center;
 
-        _body = new Border { Child = overlay, CornerRadius = new CornerRadius(6) };
-        return _body;
+        _tile = new Border
+        {
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(9, 2, 10, 2),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF)),
+            MinWidth = 46,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = content
+        };
+
+        return _tile;
     }
 
     protected override void Refresh()
     {
         var stats = Context.Stats;
+        bool onBattery = stats.HasBattery && stats.BatteryPercent >= 0;
 
-        if (!stats.HasBattery || stats.BatteryPercent < 0)
+        string colourKey = !onBattery
+            ? ThemeManager.Accent
+            : stats.BatteryPercent switch
+            {
+                <= 10 => ThemeManager.Danger,
+                <= 25 => ThemeManager.Warning,
+                _ => ThemeManager.Positive
+            };
+
+        var background = ThemeManager.Colour(colourKey);
+        _tile.Background = new SolidColorBrush(background);
+
+        // Black or white, whichever actually reads on that colour. Amber needs
+        // black; red and green need white.
+        var ink = Readable(background);
+        _text.Foreground = ink;
+        _bolt.Foreground = ink;
+
+        if (!onBattery)
         {
             _text.Text = "AC";
+            _bolt.Text = "";          // plug
             _bolt.Visibility = Visibility.Visible;
-            _fill.Value = 1;
-            _fill.FillBrush = ThemeManager.Brush(ThemeManager.AccentMuted);
             ToolTip = "Running on mains power";
             return;
         }
 
         _text.Text = stats.BatteryPercent.ToString();
+        _bolt.Text = "";              // lightning
         _bolt.Visibility = stats.IsCharging ? Visibility.Visible : Visibility.Collapsed;
-        _fill.Value = stats.BatteryPercent / 100.0;
-        _fill.FillBrush = ThemeManager.Brush(stats.BatteryPercent switch
-        {
-            <= 10 => ThemeManager.Danger,
-            <= 25 => ThemeManager.Warning,
-            _ => ThemeManager.Positive
-        });
 
         ToolTip = stats.BatteryRemaining is { } left
             ? $"{stats.BatteryPercent}% - about {(int)left.TotalHours}h {left.Minutes}m left"
             : $"{stats.BatteryPercent}%{(stats.IsCharging ? " - charging" : "")}";
+    }
+
+    /// <summary>Pick the ink colour by the background's perceived brightness.</summary>
+    private static Brush Readable(Color background)
+    {
+        double luminance = (0.299 * background.R + 0.587 * background.G + 0.114 * background.B) / 255.0;
+        return luminance > 0.6 ? Brushes.Black : Brushes.White;
     }
 }
 

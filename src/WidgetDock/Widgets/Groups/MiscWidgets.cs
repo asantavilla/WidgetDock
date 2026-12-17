@@ -4,15 +4,26 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using WidgetDock.Services;
 using WidgetDock.Theme;
 using WidgetDock.Widgets.Controls;
 
 namespace WidgetDock.Widgets.Groups;
 
-/// <summary>Current conditions and today's high and low.</summary>
+/// <summary>
+/// Current conditions and today's high and low, for wherever this PC is.
+///
+/// The location is worked out on first run: Windows location services first,
+/// then a lookup by public IP if that is off. Click the widget to re-detect,
+/// type coordinates by hand, or switch units.
+/// </summary>
 public sealed class WeatherWidget : Widget
 {
+    /// <summary>Re-check where we are about once a week, not on every tick.</summary>
+    private static readonly TimeSpan LocationLifetime = TimeSpan.FromDays(7);
+
     private TextBlock _glyph = null!, _temperature = null!, _range = null!;
+    private bool _locating;
     private bool _requested;
 
     protected override TickRate Rate => TickRate.Slow;
@@ -29,15 +40,63 @@ public sealed class WeatherWidget : Widget
         var host = Row(7, _glyph, Column(_temperature, _range));
         host.Cursor = Cursors.Hand;
         host.Background = Brushes.Transparent;
-        host.MouseLeftButtonUp += (_, _) => SetLocation();
+        host.MouseLeftButtonUp += (_, e) => { e.Handled = true; ShowMenu(host); };
         return host;
     }
 
     private void OnWeatherUpdated(object? sender, EventArgs e) => Paint();
 
-    private void SetLocation()
+    private void ShowMenu(FrameworkElement anchor)
     {
-        string current = Context.Settings.Latitude is { } lat && Context.Settings.Longitude is { } lon
+        var settings = Context.Settings;
+
+        var menu = new ContextMenu { PlacementTarget = anchor };
+        menu.Items.Add(MenuItem_("Detect my location now", () => _ = DetectAsync(announce: true)));
+        menu.Items.Add(MenuItem_("Set location by hand…", SetLocationByHand));
+        menu.Items.Add(new Separator());
+
+        var auto = new MenuItem
+        {
+            Header = "Detect automatically",
+            IsCheckable = true,
+            IsChecked = settings.AutoLocation
+        };
+        auto.Click += (_, _) =>
+        {
+            settings.AutoLocation = auto.IsChecked;
+            settings.Save();
+            if (settings.AutoLocation) _ = DetectAsync();
+        };
+        menu.Items.Add(auto);
+
+        var units = new MenuItem
+        {
+            Header = "Fahrenheit",
+            IsCheckable = true,
+            IsChecked = settings.Fahrenheit
+        };
+        units.Click += (_, _) =>
+        {
+            settings.Fahrenheit = units.IsChecked;
+            settings.Save();
+            Refresh();
+        };
+        menu.Items.Add(units);
+
+        menu.IsOpen = true;
+    }
+
+    private static MenuItem MenuItem_(string header, Action action)
+    {
+        var item = new MenuItem { Header = header };
+        item.Click += (_, _) => action();
+        return item;
+    }
+
+    private void SetLocationByHand()
+    {
+        var settings = Context.Settings;
+        string current = settings.Latitude is { } lat && settings.Longitude is { } lon
             ? $"{lat}, {lon}"
             : "";
 
@@ -46,37 +105,96 @@ public sealed class WeatherWidget : Widget
 
         if (string.IsNullOrWhiteSpace(entered)) return;
 
-        var parts = entered.Split(',', StringSplitOptions.TrimEntries);
-        if (parts.Length == 2 &&
-            double.TryParse(parts[0], System.Globalization.CultureInfo.InvariantCulture, out double newLat) &&
-            double.TryParse(parts[1], System.Globalization.CultureInfo.InvariantCulture, out double newLon))
-        {
-            Context.Settings.Latitude = newLat;
-            Context.Settings.Longitude = newLon;
-            Context.Settings.Save();
-            _requested = false;
-            Refresh();
-        }
-        else
+        var parsed = LocationService.Parse(entered);
+        if (parsed is null)
         {
             MessageBox.Show("Could not read that as a latitude and longitude.",
                 "Weather location", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
         }
+
+        Store(parsed);
+        // Typed in by hand means stop guessing.
+        settings.AutoLocation = false;
+        settings.Save();
+        Refresh();
+    }
+
+    private async Task DetectAsync(bool announce = false)
+    {
+        if (_locating) return;
+        _locating = true;
+
+        _temperature.Text = "…";
+        _range.Text = "locating";
+
+        try
+        {
+            var found = await LocationService.ResolveAsync(Context.Settings.AllowIpLocation);
+
+            if (found is null)
+            {
+                string reason = LocationService.LastError ?? "Could not work out where you are.";
+                _temperature.Text = "Set";
+                _range.Text = "location";
+                ToolTip = reason + "\nClick to set it by hand.";
+
+                if (announce)
+                    MessageBox.Show(reason + "\n\nTurn on Settings ▸ Privacy ▸ Location, " +
+                                    "or set the coordinates by hand.",
+                        "WidgetDock", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            Store(found);
+            await Context.Weather.RefreshAsync(found.Latitude, found.Longitude, Context.Settings.Fahrenheit);
+        }
+        finally
+        {
+            _locating = false;
+        }
+    }
+
+    private void Store(GeoLocation location)
+    {
+        var settings = Context.Settings;
+        settings.Latitude = location.Latitude;
+        settings.Longitude = location.Longitude;
+        settings.LocationName = location.Name;
+        settings.LocationResolvedUtc = DateTime.UtcNow;
+        settings.Save();
+
+        AppPaths.Log($"Weather location set from {location.Source}" +
+                     (string.IsNullOrEmpty(location.Name) ? "." : $": {location.Name}."));
     }
 
     protected override void Refresh()
     {
-        if (Context.Settings.Latitude is not { } lat || Context.Settings.Longitude is not { } lon)
+        var settings = Context.Settings;
+
+        if (settings.Latitude is not { } lat || settings.Longitude is not { } lon)
         {
-            _temperature.Text = "Set";
-            _range.Text = "location";
-            ToolTip = "Click to set your latitude and longitude";
+            if (settings.AutoLocation)
+            {
+                _ = DetectAsync();
+            }
+            else
+            {
+                _temperature.Text = "Set";
+                _range.Text = "location";
+                ToolTip = "Click to set your location";
+            }
             return;
         }
 
+        // A laptop moves. Re-check now and then, but never on every tick.
+        bool stale = settings.LocationResolvedUtc is null ||
+                     DateTime.UtcNow - settings.LocationResolvedUtc > LocationLifetime;
+        if (settings.AutoLocation && stale && !_locating) _ = DetectAsync();
+
         // Fire and forget: the service raises Updated when the call returns.
         _requested = true;
-        _ = Context.Weather.RefreshAsync(lat, lon, Context.Settings.Fahrenheit);
+        _ = Context.Weather.RefreshAsync(lat, lon, settings.Fahrenheit);
         Paint();
     }
 
@@ -85,15 +203,19 @@ public sealed class WeatherWidget : Widget
         var snapshot = Context.Weather.Current;
         if (snapshot is null)
         {
-            if (_requested) ToolTip = Context.Weather.LastError ?? "Fetching weather...";
+            if (_requested) ToolTip = Context.Weather.LastError ?? "Fetching weather…";
             return;
         }
 
         string unit = Context.Settings.Fahrenheit ? "F" : "C";
+        string place = string.IsNullOrWhiteSpace(Context.Settings.LocationName)
+            ? ""
+            : Context.Settings.LocationName + " - ";
+
         _glyph.Text = snapshot.Glyph;
         _temperature.Text = $"{snapshot.TemperatureC:0}°";
         _range.Text = $"H {snapshot.HighC:0}°  L {snapshot.LowC:0}°";
-        ToolTip = $"{snapshot.Description} - {snapshot.TemperatureC:0}°{unit}\nClick to change location";
+        ToolTip = $"{place}{snapshot.Description}, {snapshot.TemperatureC:0}°{unit}\nClick for location and units";
     }
 }
 

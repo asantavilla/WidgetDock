@@ -21,8 +21,12 @@ it was; nothing is written to the registry.
 - **Three zones.** Left, centre and right, each an ordered list of widgets.
 - **Top or bottom edge.** Drag the bar up or down and it snaps to the other
   edge. Works on Windows 10 and every Windows 11 build.
-- **No setup files to hand-edit.** Right-click the dock, choose *Widgets…*, and
-  add a widget to a zone. (The JSON file is there if you prefer it.)
+- **A gallery, not a config file.** Right-click the dock, choose *Widgets…*, and
+  every widget is shown as a card whose preview is the real widget, running.
+  Pick a zone at the top, click a card, and it lands on the dock. (The JSON file
+  is still there if you prefer it.)
+- **Stays out of the way.** The dock is a tool window that never takes focus, so
+  it does not appear in Alt+Tab and never steals your cursor mid-task.
 - **Out of the way.** The dock hides when a fullscreen game or video covers its
   monitor.
 - **Survives an Explorer restart.** The dock re-registers itself and carries on.
@@ -45,8 +49,13 @@ it was; nothing is written to the registry.
 **Screen time** is sampled from the foreground window and kept in a JSON file on
 your PC. Nothing is uploaded anywhere.
 
-**Weather** uses [Open-Meteo](https://open-meteo.com), which needs no API key.
-The only thing that leaves your machine is the latitude and longitude you set.
+**Weather** finds your location by itself and uses
+[Open-Meteo](https://open-meteo.com), which needs no API key or account.
+Windows location services are asked first, so the coordinates come from the
+operating system and nothing leaves the machine to get them. Only if location is
+switched off does it fall back to a city-level lookup from your public IP, and
+`"AllowIpLocation": false` turns that fallback off. Click the widget to
+re-detect, type coordinates by hand, or switch to Fahrenheit.
 
 **AI usage** reads a local `ai-usage.json` that you keep up to date. It does not
 scrape anyone's web session: the consumer plans have no public usage API, and
@@ -87,6 +96,8 @@ Everything lives in `%AppData%\WidgetDock\settings.json`:
   "Theme": "Glass",
   "Height": 54,
   "HideOnFullscreen": true,
+  "AutoLocation": true,
+  "AllowIpLocation": true,
   "Latitude": 51.5,
   "Longitude": -0.12,
   "WorldClocks": ["GMT Standard Time", "Eastern Standard Time"],

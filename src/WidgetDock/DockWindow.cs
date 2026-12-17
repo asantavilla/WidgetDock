@@ -31,6 +31,7 @@ public sealed class DockWindow : Window
     private readonly ScreenTimeService _screenTime = new();
 
     private FullscreenWatcher _fullscreen = null!;
+    private WidgetContext? _context;
     private StackPanel _left = null!, _centre = null!, _right = null!;
     private Border _bar = null!;
     private IntPtr _hwnd;
@@ -95,21 +96,24 @@ public sealed class DockWindow : Window
         VerticalAlignment = VerticalAlignment.Stretch
     };
 
+    /// <summary>The services every widget is built against, dock or preview.</summary>
+    private WidgetContext Context => _context ??= new WidgetContext
+    {
+        Settings = _settings,
+        Ticker = _ticker,
+        Stats = _stats,
+        Audio = _audio,
+        Media = _media,
+        Weather = _weather,
+        ScreenTime = _screenTime,
+        Windows = _windows,
+        RequestRebuild = RebuildWidgets
+    };
+
     /// <summary>Tear down the widgets and build them again from settings.</summary>
     public void RebuildWidgets()
     {
-        var context = new WidgetContext
-        {
-            Settings = _settings,
-            Ticker = _ticker,
-            Stats = _stats,
-            Audio = _audio,
-            Media = _media,
-            Weather = _weather,
-            ScreenTime = _screenTime,
-            Windows = _windows,
-            RequestRebuild = RebuildWidgets
-        };
+        var context = Context;
 
         Fill(_left, DockZone.Left, context);
         Fill(_centre, DockZone.Center, context);
@@ -179,6 +183,12 @@ public sealed class DockWindow : Window
 
         // Never let the dock show up in its own screen captures.
         SetWindowDisplayAffinity(_hwnd, WDA_EXCLUDEFROMCAPTURE);
+
+        // The dock is furniture, not an app:
+        //   WS_EX_TOOLWINDOW  keeps it out of Alt+Tab and the window switcher,
+        //   WS_EX_NOACTIVATE  stops it ever taking focus from what you are using.
+        long exStyle = GetWindowLongPtr(_hwnd, GWL_EXSTYLE);
+        SetWindowLongPtr(_hwnd, GWL_EXSTYLE, exStyle | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
 
         _taskbarCreatedMessage = RegisterWindowMessageW("TaskbarCreated");
 
@@ -326,7 +336,7 @@ public sealed class DockWindow : Window
     {
         var menu = new ContextMenu();
 
-        menu.Items.Add(Item("Widgets…", () => new WidgetPicker(_settings, RebuildWidgets).Show()));
+        menu.Items.Add(Item("Widgets…", OpenPicker));
         menu.Items.Add(new Separator());
 
         var edge = new MenuItem { Header = "Position" };
@@ -352,6 +362,19 @@ public sealed class DockWindow : Window
         menu.Items.Add(Item("Exit WidgetDock", Close));
 
         return menu;
+    }
+
+    private void OpenPicker()
+    {
+        // One at a time, and bring the open one forward instead of stacking.
+        foreach (Window window in Application.Current.Windows)
+        {
+            if (window is not WidgetPicker open) continue;
+            open.Activate();
+            return;
+        }
+
+        new WidgetPicker(_settings, Context, RebuildWidgets).Show();
     }
 
     private static MenuItem Item(string header, Action action)
@@ -395,6 +418,10 @@ public sealed class DockWindow : Window
         _settings.WorldClocks = reloaded.WorldClocks;
         _settings.Latitude = reloaded.Latitude;
         _settings.Longitude = reloaded.Longitude;
+        _settings.LocationName = reloaded.LocationName;
+        _settings.LocationResolvedUtc = reloaded.LocationResolvedUtc;
+        _settings.AutoLocation = reloaded.AutoLocation;
+        _settings.AllowIpLocation = reloaded.AllowIpLocation;
         _settings.Fahrenheit = reloaded.Fahrenheit;
         _settings.ShowSeconds = reloaded.ShowSeconds;
         _settings.TwentyFourHourClock = reloaded.TwentyFourHourClock;
