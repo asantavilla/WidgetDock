@@ -1,0 +1,424 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using WidgetDock.Interop;
+using WidgetDock.Services;
+using WidgetDock.Settings;
+using WidgetDock.Shell;
+using WidgetDock.Theme;
+using WidgetDock.Widgets;
+using static WidgetDock.Interop.NativeMethods;
+
+namespace WidgetDock;
+
+/// <summary>
+/// The bar itself: a borderless, always-on-top window pinned to one edge of a
+/// monitor, holding three zones of widget cards.
+/// </summary>
+public sealed class DockWindow : Window
+{
+    private readonly DockSettings _settings;
+    private readonly AppBarHost _appBar = new();
+    private readonly TaskbarController _taskbar = new();
+    private readonly WindowTracker _windows = new();
+    private readonly Ticker _ticker = new();
+    private readonly SystemStats _stats = new();
+    private readonly AudioService _audio = new();
+    private readonly MediaService _media = new();
+    private readonly WeatherService _weather = new();
+    private readonly ScreenTimeService _screenTime = new();
+
+    private FullscreenWatcher _fullscreen = null!;
+    private StackPanel _left = null!, _centre = null!, _right = null!;
+    private Border _bar = null!;
+    private IntPtr _hwnd;
+    private uint _taskbarCreatedMessage;
+    private bool _steppedAside;
+    private bool _closing;
+
+    public DockWindow(DockSettings settings)
+    {
+        _settings = settings;
+
+        WindowStyle = WindowStyle.None;
+        ResizeMode = ResizeMode.NoResize;
+        AllowsTransparency = true;
+        Background = Brushes.Transparent;
+        Topmost = true;
+        ShowInTaskbar = false;
+        ShowActivated = false;
+        Title = "WidgetDock";
+        UseLayoutRounding = true;
+
+        BuildLayout();
+    }
+
+    // ------------------------------------------------------------- layout
+
+    private void BuildLayout()
+    {
+        _left = NewZone(HorizontalAlignment.Left);
+        _centre = NewZone(HorizontalAlignment.Center);
+        _right = NewZone(HorizontalAlignment.Right);
+
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        Grid.SetColumn(_left, 0);
+        Grid.SetColumn(_centre, 1);
+        Grid.SetColumn(_right, 2);
+        grid.Children.Add(_left);
+        grid.Children.Add(_centre);
+        grid.Children.Add(_right);
+
+        _bar = new Border
+        {
+            Padding = new Thickness(8, 4, 8, 4),
+            Child = grid
+        };
+
+        Content = _bar;
+        ContextMenu = BuildContextMenu();
+
+        // Dragging the bar vertically flips which edge it lives on.
+        MouseLeftButtonDown += OnBarDrag;
+    }
+
+    private static StackPanel NewZone(HorizontalAlignment alignment) => new()
+    {
+        Orientation = Orientation.Horizontal,
+        HorizontalAlignment = alignment,
+        VerticalAlignment = VerticalAlignment.Stretch
+    };
+
+    /// <summary>Tear down the widgets and build them again from settings.</summary>
+    public void RebuildWidgets()
+    {
+        var context = new WidgetContext
+        {
+            Settings = _settings,
+            Ticker = _ticker,
+            Stats = _stats,
+            Audio = _audio,
+            Media = _media,
+            Weather = _weather,
+            ScreenTime = _screenTime,
+            Windows = _windows,
+            RequestRebuild = RebuildWidgets
+        };
+
+        Fill(_left, DockZone.Left, context);
+        Fill(_centre, DockZone.Center, context);
+        Fill(_right, DockZone.Right, context);
+
+        _bar.Background = ThemeManager.IsOpaque
+            ? ThemeManager.Brush(ThemeManager.CardBackground)
+            : Brushes.Transparent;
+    }
+
+    private void Fill(StackPanel zone, DockZone which, WidgetContext context)
+    {
+        zone.Children.Clear();
+
+        foreach (string id in _settings.Zone(which))
+        {
+            var descriptor = WidgetCatalog.Find(id);
+            if (descriptor is null)
+            {
+                AppPaths.Log($"Unknown widget id '{id}' in settings; skipped.");
+                continue;
+            }
+
+            Widget widget;
+            try
+            {
+                widget = descriptor.Create();
+                widget.Initialise(context);
+            }
+            catch (Exception ex)
+            {
+                AppPaths.Log($"Widget '{id}' failed to build: {ex}");
+                continue;
+            }
+
+            zone.Children.Add(Card(widget, zone.Children.Count > 0));
+        }
+    }
+
+    /// <summary>Wraps a widget in the rounded card every widget sits in.</summary>
+    private Border Card(Widget widget, bool spaced)
+    {
+        var card = new Border
+        {
+            CornerRadius = new CornerRadius(_settings.CardRadius),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(9, 3, 9, 3),
+            Margin = new Thickness(spaced ? _settings.CardGap : 0, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Child = widget
+        };
+
+        card.SetResourceReference(Border.BackgroundProperty, ThemeManager.CardBackground);
+        card.SetResourceReference(Border.BorderBrushProperty, ThemeManager.CardBorder);
+        return card;
+    }
+
+    // ------------------------------------------------------------ lifetime
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+
+        _hwnd = new WindowInteropHelper(this).Handle;
+        var source = HwndSource.FromHwnd(_hwnd)!;
+        source.AddHook(WndProc);
+
+        // Never let the dock show up in its own screen captures.
+        SetWindowDisplayAffinity(_hwnd, WDA_EXCLUDEFROMCAPTURE);
+
+        _taskbarCreatedMessage = RegisterWindowMessageW("TaskbarCreated");
+
+        _appBar.Register(_hwnd);
+        _appBar.PositionChanged += (_, _) => Reposition();
+        _appBar.FullScreenAppChanged += (_, full) => StepAside(full);
+
+        _windows.Attach(_hwnd);
+
+        _fullscreen = new FullscreenWatcher(() => _hwnd);
+        _fullscreen.Changed += (_, full) => StepAside(full);
+
+        ApplyTheme();
+        Reposition();
+        RebuildWidgets();
+
+        _taskbar.Apply(_settings.TaskbarMode);
+        if (_settings.HideOnFullscreen) _fullscreen.Start();
+
+        _ticker.Fast += (_, _) => { };
+        _ticker.Normal += (_, _) => _stats.Sample();
+        _ticker.Fast += (_, _) => _ = _media.RefreshAsync();
+
+        _stats.Sample();
+        _screenTime.Start();
+        _ticker.Start();
+
+        _ = _media.InitialiseAsync();
+    }
+
+    public void ApplyTheme()
+    {
+        ThemeManager.Apply(_settings.Theme);
+
+        Backdrop.Apply(_hwnd,
+            blur: _settings.Theme == DockTheme.Glass,
+            tintAlpha: 0x40,
+            tintRgb: 0x0B0F14);
+
+        if (_bar is not null)
+            _bar.Background = ThemeManager.IsOpaque
+                ? ThemeManager.Brush(ThemeManager.CardBackground)
+                : Brushes.Transparent;
+    }
+
+    /// <summary>Claim the strip of screen the dock sits on.</summary>
+    public void Reposition()
+    {
+        if (_hwnd == IntPtr.Zero) return;
+
+        var monitors = GetMonitors();
+        if (monitors.Count == 0) return;
+
+        var monitor = monitors[Math.Clamp(_settings.MonitorIndex, 0, monitors.Count - 1)];
+
+        double scale = GetScale(_hwnd);
+        int thickness = (int)Math.Round(_settings.Height * scale);
+
+        var granted = _appBar.Reserve(_settings.Edge, monitor, thickness);
+
+        SetWindowPos(_hwnd, HWND_TOPMOST,
+            granted.Left, granted.Top, granted.Width, granted.Height,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
+    /// <summary>Slide out of the way for a fullscreen game or video.</summary>
+    private void StepAside(bool aside)
+    {
+        if (!_settings.HideOnFullscreen || _steppedAside == aside) return;
+
+        _steppedAside = aside;
+        Visibility = aside ? Visibility.Hidden : Visibility.Visible;
+        if (!aside) Reposition();
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == _appBar.CallbackMessage)
+        {
+            _appBar.HandleCallback(wParam, lParam);
+            handled = true;
+        }
+        else if (msg == _windows.ShellHookMessage)
+        {
+            _windows.HandleShellMessage(wParam, lParam);
+            handled = true;
+        }
+        else if (msg == _taskbarCreatedMessage)
+        {
+            // Explorer restarted: our appbar and taskbar state are gone.
+            AppPaths.Log("Explorer restarted; re-applying dock state.");
+            Dispatcher.BeginInvoke(() =>
+            {
+                _taskbar.Reapply();
+                Reposition();
+                _windows.Refresh();
+            });
+        }
+        else if (msg is 0x007E /* WM_DISPLAYCHANGE */ or 0x02E0 /* WM_DPICHANGED */)
+        {
+            Dispatcher.BeginInvoke(Reposition);
+        }
+
+        return IntPtr.Zero;
+    }
+
+    private void OnBarDrag(object sender, MouseButtonEventArgs e)
+    {
+        // Only the bar background drags, never a widget.
+        if (e.OriginalSource is not (Border or Grid or StackPanel)) return;
+
+        var start = PointToScreen(e.GetPosition(this));
+        MouseEventHandler? move = null;
+        MouseButtonEventHandler? up = null;
+
+        move = (_, args) =>
+        {
+            var now = PointToScreen(args.GetPosition(this));
+            double delta = now.Y - start.Y;
+            if (Math.Abs(delta) < 60) return;
+
+            var wanted = delta < 0 ? DockEdge.Top : DockEdge.Bottom;
+            if (wanted != _settings.Edge) SetEdge(wanted);
+
+            ReleaseMouseCapture();
+            MouseMove -= move;
+            MouseLeftButtonUp -= up;
+        };
+
+        up = (_, _) =>
+        {
+            ReleaseMouseCapture();
+            MouseMove -= move;
+            MouseLeftButtonUp -= up;
+        };
+
+        CaptureMouse();
+        MouseMove += move;
+        MouseLeftButtonUp += up;
+    }
+
+    // -------------------------------------------------------- context menu
+
+    private ContextMenu BuildContextMenu()
+    {
+        var menu = new ContextMenu();
+
+        menu.Items.Add(Item("Widgets…", () => new WidgetPicker(_settings, RebuildWidgets).Show()));
+        menu.Items.Add(new Separator());
+
+        var edge = new MenuItem { Header = "Position" };
+        edge.Items.Add(Item("Top", () => SetEdge(DockEdge.Top)));
+        edge.Items.Add(Item("Bottom", () => SetEdge(DockEdge.Bottom)));
+        menu.Items.Add(edge);
+
+        var theme = new MenuItem { Header = "Theme" };
+        foreach (DockTheme value in Enum.GetValues<DockTheme>())
+            theme.Items.Add(Item(value.ToString(), () => SetTheme(value)));
+        menu.Items.Add(theme);
+
+        var taskbar = new MenuItem { Header = "Windows taskbar" };
+        taskbar.Items.Add(Item("Leave it alone", () => SetTaskbar(TaskbarMode.Leave)));
+        taskbar.Items.Add(Item("Auto-hide", () => SetTaskbar(TaskbarMode.AutoHide)));
+        taskbar.Items.Add(Item("Hide completely", () => SetTaskbar(TaskbarMode.Hide)));
+        menu.Items.Add(taskbar);
+
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Item("Open settings file", () => Launcher.Open(AppPaths.SettingsFile)));
+        menu.Items.Add(Item("Reload settings", ReloadSettings));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Item("Exit WidgetDock", Close));
+
+        return menu;
+    }
+
+    private static MenuItem Item(string header, Action action)
+    {
+        var item = new MenuItem { Header = header };
+        item.Click += (_, _) => action();
+        return item;
+    }
+
+    private void SetEdge(DockEdge edge)
+    {
+        _settings.Edge = edge;
+        _settings.Save();
+        Reposition();
+    }
+
+    private void SetTheme(DockTheme theme)
+    {
+        _settings.Theme = theme;
+        _settings.Save();
+        ApplyTheme();
+    }
+
+    private void SetTaskbar(TaskbarMode mode)
+    {
+        _settings.TaskbarMode = mode;
+        _settings.Save();
+        _taskbar.Apply(mode);
+    }
+
+    private void ReloadSettings()
+    {
+        var reloaded = DockSettings.Load();
+
+        _settings.Left = reloaded.Left;
+        _settings.Center = reloaded.Center;
+        _settings.Right = reloaded.Right;
+        _settings.Theme = reloaded.Theme;
+        _settings.Edge = reloaded.Edge;
+        _settings.Height = reloaded.Height;
+        _settings.WorldClocks = reloaded.WorldClocks;
+        _settings.Latitude = reloaded.Latitude;
+        _settings.Longitude = reloaded.Longitude;
+        _settings.Fahrenheit = reloaded.Fahrenheit;
+        _settings.ShowSeconds = reloaded.ShowSeconds;
+        _settings.TwentyFourHourClock = reloaded.TwentyFourHourClock;
+
+        ApplyTheme();
+        Reposition();
+        RebuildWidgets();
+    }
+
+    // ------------------------------------------------------------ shutdown
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (_closing) return;
+        _closing = true;
+
+        // Order matters: give the taskbar back before anything else can fail.
+        _taskbar.Restore();
+        _fullscreen?.Dispose();
+        _appBar.Dispose();
+        _windows.Dispose();
+        _screenTime.Dispose();
+        _ticker.Dispose();
+
+        base.OnClosing(e);
+    }
+}
