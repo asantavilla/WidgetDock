@@ -186,3 +186,11 @@ new("my-widget", "My widget", System, "What it shows.", () => new MyWidget()),
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
+
+### Start search and sign-in
+
+Run ` .\Install-WidgetDock.ps1 ` in PowerShell from the repository to publish
+a per-user Release build and add WidgetDock to Start search. Press the Windows
+key, type **WidgetDock**, and press Enter. This build uses the .NET 8 Desktop Runtime.
+Right-click the installed dock and toggle **Start at sign-in** to control its
+shortcut in your Windows Startup folder.

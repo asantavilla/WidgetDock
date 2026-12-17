@@ -15,7 +15,7 @@ public static class Program
     {
         // If a previous run was killed while the taskbar was hidden, give it back
         // before doing anything else.
-        TaskbarController.RecoverFromCrash();
+
 
         _singleInstance = new Mutex(true, @"Local\WidgetDock.SingleInstance", out bool isFirst);
         if (!isFirst)
@@ -25,6 +25,7 @@ public static class Program
             return 0;
         }
 
+        TaskbarController.RecoverFromCrash();
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
 
         // Dark menus, so the right-click menu does not arrive as a grey slab.

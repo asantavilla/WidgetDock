@@ -3,7 +3,7 @@ namespace WidgetDock;
 /// <summary>Everything the app writes lives under one folder.</summary>
 public static class AppPaths
 {
-    public static string DataDirectory { get; } = Ensure(Path.Combine(
+    public static string DataDirectory { get; } = Ensure(Environment.GetEnvironmentVariable("WIDGETDOCK_DATA_DIR") ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WidgetDock"));
 
     public static string SettingsFile => Path.Combine(DataDirectory, "settings.json");

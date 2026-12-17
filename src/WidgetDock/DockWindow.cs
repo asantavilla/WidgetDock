@@ -362,6 +362,19 @@ public sealed class DockWindow : Window
         taskbar.Items.Add(Item("Hide completely", () => SetTaskbar(TaskbarMode.Hide)));
         menu.Items.Add(taskbar);
 
+        var startup = new MenuItem { Header = "Start at sign-in", IsCheckable = true };
+        menu.Opened += (_, _) => startup.IsChecked = StartupShortcut.Enabled;
+        startup.Click += (_, _) =>
+        {
+            try { StartupShortcut.SetEnabled(startup.IsChecked); }
+            catch (Exception ex)
+            {
+                startup.IsChecked = StartupShortcut.Enabled;
+                MessageBox.Show(ex.Message, "Could not update startup shortcut");
+            }
+        };
+        menu.Items.Add(startup);
+
         menu.Items.Add(new Separator());
         menu.Items.Add(Item("Open settings file", () => Launcher.Open(AppPaths.SettingsFile)));
         menu.Items.Add(Item("Reload settings", ReloadSettings));
