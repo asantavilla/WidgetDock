@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using WidgetDock.Services;
+using WidgetDock.Settings;
 using WidgetDock.Theme;
 using WidgetDock.Widgets.Controls;
 
@@ -136,97 +137,143 @@ public sealed class NetworkWidget : Widget
 }
 
 /// <summary>
-/// Charge as a solid tile whose colour follows the level: green normally, amber
-/// below a quarter, red below a tenth, blue on mains power. The number sits on
-/// that colour rather than beside it, so the level reads from across the room.
+/// A drawn battery whose fill follows the charge and whose colour follows the
+/// level: green normally, amber below a quarter, red below a tenth.
+///
+/// The percentage can sit to the left of the icon, to the right, or be left off
+/// altogether. Click the widget to choose.
 /// </summary>
 public sealed class BatteryWidget : Widget
 {
-    private Border _tile = null!;
-    private TextBlock _text = null!, _bolt = null!;
+    private BatteryIcon _icon = null!;
+    private TextBlock _text = null!;
+    private StackPanel _row = null!;
+    private BatteryLabel _laidOutAs = (BatteryLabel)(-1);
 
     protected override UIElement Build()
     {
-        _bolt = new TextBlock
-        {
-            Text = "",
-            FontFamily = UI.IconFont,
-            FontSize = 10,
-            VerticalAlignment = VerticalAlignment.Center
-        };
+        _icon = new BatteryIcon(26, 13);
 
         _text = new TextBlock
         {
-            Text = "--",
+            Text = "--%",
             FontFamily = UI.Font,
-            FontSize = 15,
-            FontWeight = FontWeights.Bold,
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center
         };
 
-        var content = Row(3, _bolt, _text);
-        content.HorizontalAlignment = HorizontalAlignment.Center;
-
-        _tile = new Border
+        _row = new StackPanel
         {
-            CornerRadius = new CornerRadius(9),
-            Padding = new Thickness(9, 2, 10, 2),
-            BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF)),
-            MinWidth = 46,
+            Orientation = Orientation.Horizontal,
             VerticalAlignment = VerticalAlignment.Center,
-            Child = content
+            Background = Brushes.Transparent,
+            Cursor = Cursors.Hand
         };
 
-        return _tile;
+        _row.MouseLeftButtonUp += (_, e) => { e.Handled = true; ShowMenu(); };
+
+        Layout(Context.Settings.BatteryNumber);
+        return _row;
+    }
+
+    /// <summary>Rebuild the row only when the chosen arrangement actually changes.</summary>
+    private void Layout(BatteryLabel label)
+    {
+        if (label == _laidOutAs) return;
+        _laidOutAs = label;
+
+        _row.Children.Clear();
+
+        switch (label)
+        {
+            case BatteryLabel.Left:
+                _text.Margin = new Thickness(0, 0, 6, 0);
+                _row.Children.Add(_text);
+                _row.Children.Add(_icon);
+                break;
+
+            case BatteryLabel.Right:
+                _text.Margin = new Thickness(6, 0, 0, 0);
+                _row.Children.Add(_icon);
+                _row.Children.Add(_text);
+                break;
+
+            case BatteryLabel.Hidden:
+                _row.Children.Add(_icon);
+                break;
+        }
+    }
+
+    private void ShowMenu()
+    {
+        var settings = Context.Settings;
+        var menu = new ContextMenu { PlacementTarget = _row };
+
+        foreach (var (label, header) in new[]
+                 {
+                     (BatteryLabel.Left, "Percentage on the left"),
+                     (BatteryLabel.Right, "Percentage on the right"),
+                     (BatteryLabel.Hidden, "Icon only")
+                 })
+        {
+            var item = new System.Windows.Controls.MenuItem
+            {
+                Header = header,
+                IsCheckable = true,
+                IsChecked = settings.BatteryNumber == label
+            };
+
+            var chosen = label;
+            item.Click += (_, _) =>
+            {
+                settings.BatteryNumber = chosen;
+                settings.Save();
+                Layout(chosen);
+                Refresh();
+            };
+
+            menu.Items.Add(item);
+        }
+
+        menu.IsOpen = true;
     }
 
     protected override void Refresh()
     {
+        var settings = Context.Settings;
+        Layout(settings.BatteryNumber);
+
         var stats = Context.Stats;
         bool onBattery = stats.HasBattery && stats.BatteryPercent >= 0;
+        int percent = onBattery ? stats.BatteryPercent : 100;
 
-        string colourKey = !onBattery
+        string levelKey = !onBattery
             ? ThemeManager.Accent
-            : stats.BatteryPercent switch
+            : percent switch
             {
                 <= 10 => ThemeManager.Danger,
                 <= 25 => ThemeManager.Warning,
                 _ => ThemeManager.Positive
             };
 
-        var background = ThemeManager.Colour(colourKey);
-        _tile.Background = new SolidColorBrush(background);
+        _icon.Outline = ThemeManager.Brush(ThemeManager.ForegroundMuted);
+        _icon.Fill = ThemeManager.Brush(levelKey);
+        _icon.BoltBrush = ThemeManager.Brush(ThemeManager.Foreground);
+        _icon.Level = percent / 100.0;
+        _icon.Charging = stats.IsCharging || !onBattery;
 
-        // Black or white, whichever actually reads on that colour. Amber needs
-        // black; red and green need white.
-        var ink = Readable(background);
-        _text.Foreground = ink;
-        _bolt.Foreground = ink;
+        // The number stays plain until the charge is low, then it takes the
+        // warning colour so it is not something you have to go looking for.
+        _text.Foreground = ThemeManager.Brush(
+            onBattery && percent <= 25 ? levelKey : ThemeManager.Foreground);
+        _text.Text = onBattery ? $"{percent}%" : "AC";
 
-        if (!onBattery)
-        {
-            _text.Text = "AC";
-            _bolt.Text = "";          // plug
-            _bolt.Visibility = Visibility.Visible;
-            ToolTip = "Running on mains power";
-            return;
-        }
-
-        _text.Text = stats.BatteryPercent.ToString();
-        _bolt.Text = "";              // lightning
-        _bolt.Visibility = stats.IsCharging ? Visibility.Visible : Visibility.Collapsed;
-
-        ToolTip = stats.BatteryRemaining is { } left
-            ? $"{stats.BatteryPercent}% - about {(int)left.TotalHours}h {left.Minutes}m left"
-            : $"{stats.BatteryPercent}%{(stats.IsCharging ? " - charging" : "")}";
-    }
-
-    /// <summary>Pick the ink colour by the background's perceived brightness.</summary>
-    private static Brush Readable(Color background)
-    {
-        double luminance = (0.299 * background.R + 0.587 * background.G + 0.114 * background.B) / 255.0;
-        return luminance > 0.6 ? Brushes.Black : Brushes.White;
+        ToolTip = !onBattery
+            ? "Running on mains power"
+            : stats.BatteryRemaining is { } left
+                ? $"{percent}% - about {(int)left.TotalHours}h {left.Minutes}m left"
+                : $"{percent}%{(stats.IsCharging ? " - charging" : "")}";
     }
 }
 

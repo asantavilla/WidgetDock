@@ -46,7 +46,9 @@ public sealed class DockWindow : Window
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = true;
-        Background = Brushes.Transparent;
+        // Not Brushes.Transparent: a layered window ignores the mouse wherever
+        // alpha is 0, which would make the bar background unclickable.
+        Background = new SolidColorBrush(Color.FromArgb(0x01, 0, 0, 0));
         Topmost = true;
         ShowInTaskbar = false;
         ShowActivated = false;
@@ -119,10 +121,16 @@ public sealed class DockWindow : Window
         Fill(_centre, DockZone.Center, context);
         Fill(_right, DockZone.Right, context);
 
-        _bar.Background = ThemeManager.IsOpaque
-            ? ThemeManager.Brush(ThemeManager.CardBackground)
-            : Brushes.Transparent;
+        PaintBar();
     }
+
+    /// <summary>
+    /// The bar surface. In Glass it is all but invisible, but never fully
+    /// transparent, or the mouse would fall through it to the desktop.
+    /// </summary>
+    private void PaintBar() => _bar.Background = ThemeManager.IsOpaque
+        ? ThemeManager.Brush(ThemeManager.CardBackground)
+        : ThemeManager.Brush(ThemeManager.BarBackground);
 
     private void Fill(StackPanel zone, DockZone which, WidgetContext context)
     {
@@ -181,8 +189,10 @@ public sealed class DockWindow : Window
         var source = HwndSource.FromHwnd(_hwnd)!;
         source.AddHook(WndProc);
 
-        // Never let the dock show up in its own screen captures.
-        SetWindowDisplayAffinity(_hwnd, WDA_EXCLUDEFROMCAPTURE);
+        // Off by default: people want to screenshot their own dock. This exists
+        // for the glass layer, which must not capture itself when it lands.
+        if (_settings.ExcludeFromScreenCapture)
+            SetWindowDisplayAffinity(_hwnd, WDA_EXCLUDEFROMCAPTURE);
 
         // The dock is furniture, not an app:
         //   WS_EX_TOOLWINDOW  keeps it out of Alt+Tab and the window switcher,
@@ -228,10 +238,7 @@ public sealed class DockWindow : Window
             tintAlpha: 0x40,
             tintRgb: 0x0B0F14);
 
-        if (_bar is not null)
-            _bar.Background = ThemeManager.IsOpaque
-                ? ThemeManager.Brush(ThemeManager.CardBackground)
-                : Brushes.Transparent;
+        if (_bar is not null) PaintBar();
     }
 
     /// <summary>Claim the strip of screen the dock sits on.</summary>
@@ -425,6 +432,7 @@ public sealed class DockWindow : Window
         _settings.Fahrenheit = reloaded.Fahrenheit;
         _settings.ShowSeconds = reloaded.ShowSeconds;
         _settings.TwentyFourHourClock = reloaded.TwentyFourHourClock;
+        _settings.BatteryNumber = reloaded.BatteryNumber;
 
         ApplyTheme();
         Reposition();

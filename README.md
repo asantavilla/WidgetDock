@@ -46,6 +46,12 @@ it was; nothing is written to the registry.
 | AI | AI usage |
 | Online & Mail | Connection |
 
+**Battery** is a drawn battery whose fill is the exact charge and whose colour
+follows the level — green, amber under 25%, red under 10% — with a bolt while
+it is charging. Click it to put the percentage on the left, on the right, or to
+hide the number and keep the icon alone. `"BatteryNumber"` is `Left`, `Right`
+or `Hidden`.
+
 **Screen time** is sampled from the foreground window and kept in a JSON file on
 your PC. Nothing is uploaded anywhere.
 
@@ -98,6 +104,8 @@ Everything lives in `%AppData%\WidgetDock\settings.json`:
   "HideOnFullscreen": true,
   "AutoLocation": true,
   "AllowIpLocation": true,
+  "BatteryNumber": "Left",
+  "ExcludeFromScreenCapture": false,
   "Latitude": 51.5,
   "Longitude": -0.12,
   "WorldClocks": ["GMT Standard Time", "Eastern Standard Time"],
@@ -109,6 +117,11 @@ Everything lives in `%AppData%\WidgetDock\settings.json`:
 
 `Theme` is `Glass`, `Dark` or `Light`. `TaskbarMode` is `Leave`, `AutoHide` or
 `Hide`. Right-click the dock and choose **Reload settings** after editing.
+
+`ExcludeFromScreenCapture` is off by default, so you can screenshot and stream
+your own dock. Turning it on sets `WDA_EXCLUDEFROMCAPTURE`, which makes the bar
+invisible to every capture API — it is there for the future glass layer, which
+would otherwise capture itself.
 
 ## How it is put together
 

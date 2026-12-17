@@ -35,7 +35,10 @@ public static class ThemeManager
         switch (theme)
         {
             case DockTheme.Glass:
-                Set(r, BarBackground, Color.FromArgb(0x00, 0, 0, 0));
+                // Alpha 1, never 0. A layered window passes clicks straight
+                // through any fully transparent pixel, which would make the
+                // whole bar background dead to the mouse.
+                Set(r, BarBackground, Color.FromArgb(0x01, 0, 0, 0));
                 Set(r, CardBackground, Color.FromArgb(0x30, 0x10, 0x14, 0x1C));
                 Set(r, CardBorder, Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
                 Set(r, HoverBackground, Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
@@ -45,7 +48,7 @@ public static class ThemeManager
                 break;
 
             case DockTheme.Dark:
-                Set(r, BarBackground, Color.FromArgb(0x00, 0, 0, 0));
+                Set(r, BarBackground, Color.FromArgb(0x01, 0, 0, 0));
                 Set(r, CardBackground, Color.FromArgb(0xE6, 0x12, 0x14, 0x17));
                 Set(r, CardBorder, Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
                 Set(r, HoverBackground, Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
@@ -55,7 +58,7 @@ public static class ThemeManager
                 break;
 
             case DockTheme.Light:
-                Set(r, BarBackground, Color.FromArgb(0x00, 0, 0, 0));
+                Set(r, BarBackground, Color.FromArgb(0x01, 0, 0, 0));
                 Set(r, CardBackground, Color.FromArgb(0xE8, 0xFA, 0xFA, 0xFB));
                 Set(r, CardBorder, Color.FromArgb(0x1A, 0x00, 0x00, 0x00));
                 Set(r, HoverBackground, Color.FromArgb(0x14, 0x00, 0x00, 0x00));

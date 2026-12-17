@@ -6,6 +6,9 @@ namespace WidgetDock.Settings;
 
 public enum DockTheme { Glass, Dark, Light }
 
+/// <summary>Where the percentage sits next to the battery icon, if at all.</summary>
+public enum BatteryLabel { Left, Right, Hidden }
+
 /// <summary>
 /// Everything the user can change, in one JSON file. No registry keys, so
 /// uninstalling the app leaves nothing behind but this folder.
@@ -33,11 +36,21 @@ public sealed class DockSettings
     /// <summary>Step aside when a fullscreen game or video covers the display.</summary>
     public bool HideOnFullscreen { get; set; } = true;
 
+    /// <summary>
+    /// Hide the dock from screen recorders and screenshots. Off by default so
+    /// you can capture your own dock; the glass layer will need it on.
+    /// </summary>
+    public bool ExcludeFromScreenCapture { get; set; }
+
     /// <summary>Which monitor to dock to, as an index into the screen list.</summary>
     public int MonitorIndex { get; set; }
 
     public bool ShowSeconds { get; set; } = true;
     public bool TwentyFourHourClock { get; set; } = true;
+
+    /// <summary>Percentage to the left of the battery icon, the right, or not at all.</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public BatteryLabel BatteryNumber { get; set; } = BatteryLabel.Left;
 
     /// <summary>Weather location. Open-Meteo is only called once these are set.</summary>
     public double? Latitude { get; set; }

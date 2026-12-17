@@ -27,6 +27,12 @@ public static class Program
 
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
 
+        // Dark menus, so the right-click menu does not arrive as a grey slab.
+        app.Resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri("/WidgetDock;component/Theme/Menus.xaml", UriKind.Relative)
+        });
+
         // Whatever goes wrong, the user gets their taskbar back.
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
