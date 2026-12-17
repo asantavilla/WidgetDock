@@ -30,6 +30,32 @@ public sealed class TaskbarController : IDisposable
     private int _originalState;
     private TaskbarMode _applied = TaskbarMode.Leave;
     private bool _disposed;
+    private IntPtr _showHook;
+    private readonly WinEventCallback _onShow;
+
+    private delegate void WinEventCallback(IntPtr hook, uint evt, IntPtr hwnd, int objectId,
+        int childId, uint thread, uint time);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module,
+        WinEventCallback callback, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")]
+    private static extern bool UnhookWinEvent(IntPtr hook);
+
+    public TaskbarController() => _onShow = OnShow;
+
+    private void OnShow(IntPtr hook, uint evt, IntPtr hwnd, int objectId, int childId, uint thread, uint time)
+    {
+        if (_applied != TaskbarMode.Hide || objectId != 0 || childId != 0 || hwnd == IntPtr.Zero) return;
+        if (GetClassName(hwnd) is TrayClass or SecondaryTrayClass) ShowWindowAsync(hwnd, SW_HIDE);
+    }
+
+    public void MaintainHidden()
+    {
+        if (_applied != TaskbarMode.Hide) return;
+        foreach (var hwnd in EnumerateTaskbars())
+            if (IsWindowVisible(hwnd)) ShowWindowAsync(hwnd, SW_HIDE);
+    }
 
     /// <summary>
     /// Undoes a change a crash left behind. Safe to call at any time: with no
@@ -68,6 +94,8 @@ public sealed class TaskbarController : IDisposable
         SetState(ABS_AUTOHIDE | ABS_ALWAYSONTOP);
 
         if (mode == TaskbarMode.Hide)
+            _showHook = SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, _onShow, 0, 0, 2); // OBJECT_SHOW, skip own process
+        if (mode == TaskbarMode.Hide)
             foreach (var h in EnumerateTaskbars()) ShowWindow(h, SW_HIDE);
 
         _applied = mode;
@@ -76,14 +104,16 @@ public sealed class TaskbarController : IDisposable
     /// <summary>Re-hides after an Explorer restart repainted the taskbar.</summary>
     public void Reapply()
     {
-        var mode = _applied;
-        _applied = TaskbarMode.Leave;
-        Apply(mode);
+        if (_applied == TaskbarMode.Leave) return;
+        SetState(ABS_AUTOHIDE | ABS_ALWAYSONTOP);
+        MaintainHidden();
     }
 
     public void Restore()
     {
         if (_applied == TaskbarMode.Leave) return;
+        _applied = TaskbarMode.Leave;
+        if (_showHook != IntPtr.Zero) { UnhookWinEvent(_showHook); _showHook = IntPtr.Zero; }
 
         foreach (var h in EnumerateTaskbars()) ShowWindow(h, SW_SHOW);
         SetState(_originalState);

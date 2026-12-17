@@ -228,7 +228,8 @@ public sealed class DockWindow : Window
         if (_settings.HideOnFullscreen) _fullscreen.Start();
 
         _ticker.Fast += (_, _) => _stats.SampleCpuAndMemory();
-        _ticker.Normal += (_, _) => _stats.SampleOther();
+        _ticker.Normal += (_, _) => { _stats.SampleOther(); _windows.PruneInactiveWindows(); };
+        _ticker.Fast += (_, _) => _taskbar.MaintainHidden();
         _ticker.Fast += (_, _) => _ = _media.RefreshAsync();
 
         _stats.Sample();
@@ -357,8 +358,8 @@ public sealed class DockWindow : Window
         menu.Items.Add(new Separator());
 
         var edge = new MenuItem { Header = "Position" };
-        edge.Items.Add(Item("Top", () => SetEdge(DockEdge.Top)));
-        edge.Items.Add(Item("Bottom", () => SetEdge(DockEdge.Bottom)));
+        Choice(edge, "Top", () => _settings.Edge == DockEdge.Top, () => SetEdge(DockEdge.Top));
+        Choice(edge, "Bottom", () => _settings.Edge == DockEdge.Bottom, () => SetEdge(DockEdge.Bottom));
         menu.Items.Add(edge);
         var widthMenu = new MenuItem { Header = "Dock width" };
         foreach (int percent in new[] { 100, 95, 90, 85, 80 })
@@ -378,13 +379,13 @@ public sealed class DockWindow : Window
 
         var theme = new MenuItem { Header = "Theme" };
         foreach (DockTheme value in Enum.GetValues<DockTheme>())
-            theme.Items.Add(Item(value.ToString(), () => SetTheme(value)));
+            Choice(theme, value.ToString(), () => _settings.Theme == value, () => SetTheme(value));
         menu.Items.Add(theme);
 
         var taskbar = new MenuItem { Header = "Windows taskbar" };
-        taskbar.Items.Add(Item("Leave it alone", () => SetTaskbar(TaskbarMode.Leave)));
-        taskbar.Items.Add(Item("Auto-hide", () => SetTaskbar(TaskbarMode.AutoHide)));
-        taskbar.Items.Add(Item("Hide completely", () => SetTaskbar(TaskbarMode.Hide)));
+        Choice(taskbar, "Leave it alone", () => _settings.TaskbarMode == TaskbarMode.Leave, () => SetTaskbar(TaskbarMode.Leave));
+        Choice(taskbar, "Auto-hide", () => _settings.TaskbarMode == TaskbarMode.AutoHide, () => SetTaskbar(TaskbarMode.AutoHide));
+        Choice(taskbar, "Hide completely", () => _settings.TaskbarMode == TaskbarMode.Hide, () => SetTaskbar(TaskbarMode.Hide));
         menu.Items.Add(taskbar);
 
         var startup = new MenuItem { Header = "Start at sign-in", IsCheckable = true };
@@ -420,6 +421,14 @@ public sealed class DockWindow : Window
         }
 
         new WidgetPicker(_settings, Context, RebuildWidgets).Show();
+    }
+
+    private static void Choice(MenuItem parent, string header, Func<bool> selected, Action apply)
+    {
+        var item = Item(header, apply);
+        item.IsCheckable = true;
+        parent.SubmenuOpened += (_, _) => item.IsChecked = selected();
+        parent.Items.Add(item);
     }
 
     private static MenuItem Item(string header, Action action)
@@ -459,6 +468,8 @@ public sealed class DockWindow : Window
         _settings.Right = reloaded.Right;
         _settings.Theme = reloaded.Theme;
         _settings.Edge = reloaded.Edge;
+        _settings.TaskbarMode = reloaded.TaskbarMode;
+        _taskbar.Apply(_settings.TaskbarMode);
         _settings.Height = reloaded.Height;
         _settings.WidthPercent = reloaded.WidthPercent;
         _settings.WorldClocks = reloaded.WorldClocks;

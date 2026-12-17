@@ -91,6 +91,15 @@ public sealed class WindowTracker : IDisposable
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
+    // Toast hosts can hide or become cloaked without a WINDOWDESTROYED message.
+    public void PruneInactiveWindows()
+    {
+        bool changed = false;
+        for (int i = _windows.Count - 1; i >= 0; i--)
+            if (!ShouldTrack(_windows[i].Handle)) { _windows.RemoveAt(i); changed = true; }
+        if (changed) Changed?.Invoke(this, EventArgs.Empty);
+    }
+
     private void TryAdd(IntPtr hwnd)
     {
         if (!ShouldTrack(hwnd) || Find(hwnd) is not null) return;
@@ -153,10 +162,17 @@ public sealed class WindowTracker : IDisposable
 
         string cls = GetClassName(hwnd);
         if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd"
-                or "Windows.UI.Core.CoreWindow" or "ApplicationFrameWindow" && IsCloaked(hwnd))
-            return false;
-        if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return false;
+            or "Windows.UI.NotificationWindow" or "ToastChildWindowClass") return false;
 
+        if ((ex & WS_EX_NOACTIVATE) != 0 && (ex & WS_EX_APPWINDOW) == 0) return false;
+        if (cls == "Windows.UI.Core.CoreWindow")
+        {
+            string? exe = Path.GetFileNameWithoutExtension(GetProcessPath(hwnd));
+            if (string.Equals(exe, "ShellExperienceHost", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(exe, "ShellHost", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(exe, "StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
         return true;
     }
 
